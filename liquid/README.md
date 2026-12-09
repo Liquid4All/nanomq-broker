@@ -66,7 +66,24 @@ A Mac mini has no microphone: connect a USB microphone or headset, or use an iPh
 
    It prints each message's topic, user properties and size, then the rate per topic: about 2 frames, 10 audio blocks and up to 10 signal messages a second.
 
-5. Start contextd with a deployment config that subscribes to the broker. Liquid Context's adapter for these topics is not written yet; until it is, contextd reads the camera directly from `simd` with `[beamng]` (context's docs/RUNNING.md).
+5. Start d1's server from liquid-auto-stack (`PORT=8787 d1/serve.sh`), then contextd, from the context repository, with a deployment config whose `[liquid_mqtt]` subscribes to the broker. `apps/devcapture/config/liquidmqtt/` there has the profile and the section; add the model file, `[storage]`, `[mcp]` and `[drives] from = "media"` as context's docs/RUNNING.md says, and `[caption] cameras = ["road"]` in the model file to caption the road camera:
+
+   ```toml
+   [liquid_mqtt]
+   camera = "exterior_front"
+   camera_stream = "road"
+   microphone = "cabin"
+   audio_stream = "cabin"
+   signal_source = "car"
+   ```
+
+6. Follow the current drive in a browser: what the cabin heard, with each command's intent, and what the road camera saw, newest first, refreshed every 2 seconds.
+
+   ```sh
+   python3 liquid/viewer/serve.py <the socket contextd's [mcp] names>   # then open http://127.0.0.1:8077/
+   ```
+
+   `serve.py` uses only Python's standard library, binds 127.0.0.1, and reads contextd's `get_current_drive_session` and `get_captions` over one MCP connection, reconnecting when contextd restarts. It must run as a user `[mcp] allowed_uids` lists.
 
 `simpub` retries `simd` every second and `micpub` and `simpub` keep retrying the broker, so the order of steps 1–3 only decides when data starts.
 

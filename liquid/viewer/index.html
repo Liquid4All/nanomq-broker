@@ -1,0 +1,152 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Liquid Context · current drive</title>
+<style>
+  :root {
+    --bg: #0e1116; --panel: #161b22; --line: #262d36; --text: #e6e9ee; --dim: #8b95a3;
+    --heard: #7cc4ff; --seen: #9fe3a7; --warn: #ffb86b;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text);
+         font: 15px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
+  header { display: flex; flex-wrap: wrap; gap: 8px 24px; align-items: baseline;
+           padding: 16px 24px; border-bottom: 1px solid var(--line); }
+  h1 { font-size: 18px; margin: 0; font-weight: 600; }
+  .meta { color: var(--dim); font-size: 13px; }
+  .meta b { color: var(--text); font-weight: 500; }
+  #status { margin-left: auto; font-size: 13px; color: var(--dim); }
+  #status.down { color: var(--warn); }
+  main { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; padding: 16px 24px; }
+  @media (max-width: 900px) { main { grid-template-columns: 1fr; } }
+  section { background: var(--panel); border: 1px solid var(--line); border-radius: 8px;
+            min-height: 200px; }
+  section h2 { font-size: 13px; letter-spacing: .06em; text-transform: uppercase; margin: 0;
+               padding: 12px 16px; border-bottom: 1px solid var(--line); color: var(--dim); }
+  section h2 span { color: var(--text); }
+  ol { list-style: none; margin: 0; padding: 0; max-height: calc(100vh - 170px); overflow-y: auto; }
+  li { padding: 12px 16px; border-bottom: 1px solid var(--line); }
+  li:last-child { border-bottom: 0; }
+  li.new { animation: flash 1.5s ease-out; }
+  @keyframes flash { from { background: #223041; } to { background: transparent; } }
+  time { display: block; font-size: 12px; color: var(--dim); font-variant-numeric: tabular-nums; }
+  .text { margin-top: 2px; }
+  #heard .text { color: var(--heard); }
+  #seen .text { color: var(--seen); }
+  .tags { margin-top: 6px; display: flex; flex-wrap: wrap; gap: 6px; }
+  .tag { font-size: 12px; padding: 1px 8px; border-radius: 10px; border: 1px solid var(--line);
+         color: var(--dim); }
+  .empty { padding: 16px; color: var(--dim); }
+</style>
+</head>
+<body>
+<header>
+  <h1>Current drive</h1>
+  <div class="meta">Session <b id="drive">–</b></div>
+  <div class="meta">Started <b id="started">–</b></div>
+  <div class="meta">Occupants <b id="occupants">–</b></div>
+  <div id="status">connecting…</div>
+</header>
+<main>
+  <section id="heard">
+    <h2>Heard in the cabin <span id="heard-count"></span></h2>
+    <ol></ol>
+  </section>
+  <section id="seen">
+    <h2>Seen by the cameras <span id="seen-count"></span></h2>
+    <ol></ol>
+  </section>
+</main>
+<script>
+const POLL_MS = 2000;
+const shown = { heard: new Set(), seen: new Set() };
+
+function clock(at) {
+  return at && at.wallTime ? new Date(at.wallTime).toLocaleTimeString() : "";
+}
+
+function item(key, list, at, text, tags) {
+  const li = document.createElement("li");
+  if (shown[list].size && !shown[list].has(key)) li.className = "new";
+  const time = document.createElement("time");
+  time.textContent = clock(at);
+  const body = document.createElement("div");
+  body.className = "text";
+  body.textContent = text;
+  li.append(time, body);
+  if (tags.length) {
+    const row = document.createElement("div");
+    row.className = "tags";
+    for (const tag of tags) {
+      const span = document.createElement("span");
+      span.className = "tag";
+      span.textContent = tag;
+      row.append(span);
+    }
+    li.append(row);
+  }
+  return li;
+}
+
+function render(list, entries, emptyText) {
+  const ol = document.querySelector(`#${list} ol`);
+  document.getElementById(`${list}-count`).textContent = entries.length ? `· ${entries.length}` : "";
+  if (!entries.length) {
+    const p = document.createElement("li");
+    p.className = "empty";
+    p.textContent = emptyText;
+    ol.replaceChildren(p);
+    return;
+  }
+  ol.replaceChildren(...entries.map(e => item(e.key, list, e.at, e.text, e.tags)));
+  shown[list] = new Set(entries.map(e => e.key));
+}
+
+function heard(events) {
+  const out = [];
+  for (const event of events || []) {
+    const intents = (event.intents || [])
+      .map(i => `${i.action} ${Math.round(i.probability * 100)}%`);
+    (event.graphs || []).forEach((graph, n) => {
+      if (!graph.text) return;
+      const tags = [graph.input && graph.input.kind, graph.speaker, ...intents].filter(Boolean);
+      out.push({ key: `${event.contextEventId}/${n}`, at: graph.origin || event.span.start,
+                 text: graph.text, tags });
+    });
+  }
+  return out.sort((a, b) => (b.at.hostNanos || 0) - (a.at.hostNanos || 0));
+}
+
+function seen(captions) {
+  return (captions && captions.items || []).map(c => ({
+    key: `${c.stream}/${c.at.run}/${c.at.hostNanos}`, at: c.at, text: c.text,
+    tags: [c.stream, c.complete ? "" : "incomplete"].filter(Boolean),
+  }));
+}
+
+async function poll() {
+  const status = document.getElementById("status");
+  try {
+    const response = await fetch("/api/drive", { cache: "no-store" });
+    const body = await response.json();
+    if (!response.ok) throw new Error(body.error || response.statusText);
+    const drive = body.current && body.current.drive;
+    document.getElementById("drive").textContent = drive ? drive.driveSessionId.slice(0, 8) : "none open";
+    document.getElementById("started").textContent = drive ? clock(drive.startedAt) : "–";
+    document.getElementById("occupants").textContent = drive ? String(drive.occupants.length) : "–";
+    render("heard", heard(body.current && body.current.recentEvents), "Nothing heard yet.");
+    render("seen", seen(body.captions), "No captions yet.");
+    status.textContent = `updated ${new Date().toLocaleTimeString()}`;
+    status.className = "";
+  } catch (error) {
+    status.textContent = `contextd unreachable: ${error.message}`;
+    status.className = "down";
+  }
+  setTimeout(poll, POLL_MS);
+}
+poll();
+</script>
+</body>
+</html>
