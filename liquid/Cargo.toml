@@ -1,0 +1,16 @@
+[workspace]
+resolver = "3"
+members = ["liquidmq", "simpub", "micpub"]
+
+[workspace.package]
+edition = "2024"
+license = "MIT"
+publish = false
+
+[workspace.dependencies]
+liquidmq = { path = "liquidmq" }
+rumqttc = { version = "0.25.1", default-features = false }
+serde_json = "1"
+base64 = "0.22"
+rustix = { version = "1", features = ["time"] }
+cpal = "0.18.2"
